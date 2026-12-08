@@ -1,0 +1,31 @@
+---
+- name: Run Psono server container
+  hosts: psono
+  become: true
+  vars_files:
+    - postgres_db.yml
+    - vault.yml
+  tasks:
+    - name: Generate psono server-keys
+      community.docker.docker_container:
+        name: psono-keygen
+        image: psono/psono-combo:latest
+        cmd: python3 ./psono/generateserverkeys.py
+        detach: false
+        auto-remote: true
+        state: started
+      register: psono_keys_out
+
+    - name: Display genereted Psono keys
+      ansible.builtin.debug:
+        var: psono_keys_out.stdout_lines
+
+    - name: Copy the psono keys to localhost
+      ansible.builtin.copy:
+        dest: psono_vars.yml
+        content: |
+          psono_keys: |
+           {{ psono_keys_out.stdout | indent(4) }}
+        delegate_to: localhost
+        become: false
+

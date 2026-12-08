@@ -1,0 +1,86 @@
+---
+- name: Install and configure PostgreSQL
+  hosts: psono
+  vars_files:
+    - postgres_db.yml
+    - vault.yml
+  become: true
+  pre_tasks:
+    - name: Ensure keyrings directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Download ecs keyrings
+      ansible.builtin.get_url:
+        url: http://apt.postgresql.org/pub/repos/apt/ACCC4CF8.asc 
+        dest: /tmp/ACCC4CF8.asc
+        headers:
+          User-Agents: 'wget 18.1.0'
+
+
+    - name: Add PostgreSQL repo 
+      ansible.builtin.deb822_repository:
+        name: postgresql
+        types:
+          - deb 
+        uris:
+          - https://apt.postgresql.org/pub/repos/apt
+        suites:
+          - "{{ ansible_facts['distribution_release']-pgdg }} "
+        component:
+          - main
+        signed_by: /tmp/ACCC4CF8.asc
+        state: present
+        update_cache: true
+
+    - name: Install PostgreSQL
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - postgresql-16
+          - postgresql-client-16
+
+  tasks:
+    # Create db name psono
+    - name: Create psono database 
+      community.postgresql.postgresql_db:
+        name: "{{ db_name }}"
+        comment: psono db 
+
+    # Create db user name psono
+    - name: Create psono database user
+      community.postgresql.postgresql_user:
+        login_db: "{{ db_user }}"
+        name: psono
+        password: "{{ db_pass }}"
+        state: present
+        role_attr_flags: SUPERUSER
+
+    # Install db extensions: ltree, pgcrypto
+    - name: Install postgresql extenetions
+      community.postgresql.postgresql_ext:
+        login_db: "{{ db_name }}"
+        name: "{{ item }}"
+      loop:
+        - ltree
+        - pgcrypto
+
+    # Adjust pg_hba.conf
+    - name: Grant users psono to database psono
+      community.postgresql.postgresql_pg_hba:
+        dest: "{{ pg_hba_path }}"
+        contype: host
+        user: "{{ db_user }}"
+        source: 127.0.0.1
+        databases: "{{ db_name }}"
+        method: scram-sha-256
+      notify: Restart postgresql service
+
+  # Restart postgresql service
+  handlers:
+    - name: Restart postgresql service
+      ansible.builtin.service:
+        name: postgresql-16
+        state: restarted
